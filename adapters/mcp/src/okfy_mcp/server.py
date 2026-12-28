@@ -1,11 +1,11 @@
-"""FastMCP server (stdio; streamable HTTP via `serve_http`): binds one Bundle/Workspace (path at launch) to eight
+"""FastMCP server (stdio; streamable HTTP via `serve_http`): binds one Bundle/Workspace (path at launch) to eleven
 tools. Protocol surface lives here; logic in handlers.py (ADR-0012).
 
 v0.27 (A9): every tool below dispatches its handler call through
 `handlers.safe_call` rather than calling it directly — that's the one
 place an uncoded core refusal (ValueError/KeyError with no leading
 `E_<NAME>: `) is turned into the documented `{error, message, way_out}`
-envelope, structurally, for all eight tools at once. See handlers.py's
+envelope, structurally, for all eleven tools at once. See handlers.py's
 E_MCP_REFUSAL comment for the reasoning and for why this does not catch
 every exception type."""
 from pathlib import Path
@@ -196,7 +196,7 @@ def build_server(path: Path, journal: Path | None = None,
         v0.24: pass concept_ids (a list, max 10 — more is refused as an
         error dict naming the limit) instead of concept_id to fetch several
         concepts under ONE fair-shared token budget (max_tokens, default
-        4000) — {concepts: [{id, sha256, view, body, neighbours,
+        4000) — {concepts: [{id, sha256, view, frontmatter, body, neighbours,
         neighbours_omitted}], missing: [ids not found], omitted: [ids whose
         fair share rounded to nothing]}. `view` is "full" or "truncated";
         a truncated body carries a "N tokens omitted" marker. `neighbours`
@@ -299,11 +299,52 @@ def build_server(path: Path, journal: Path | None = None,
         this session: pass {id: sha256} (sha256 as returned by okfy_show).
         Per id, one of: unchanged | changed | now-stale | unchanged-stale |
         deleted. Never writes, never touches git. Use it before relying on a
-        concept you read earlier in a long session."""
+        concept you read earlier in a long session. On `changed`,
+        okfy_diff(concept_id, from_sha256) shows what changed and who did it."""
         out = handlers.safe_call(handlers.h_fresh, target, ids)
         if jrnl is not None and "error" not in out:
             jrnl.write("fresh")
         return out
+
+    @mcp.tool()
+    def okfy_diff(concept_id: str, from_sha256: str) -> dict:
+        """What changed in a concept since the version you read: pass the
+        sha256 okfy_show (or an E_WRITE_BASE_MOVED refusal's base) gave you.
+        Returns {id, from_sha256, sha256 (current), base_commit, diff (unified,
+        from your version to the file now), changed_by, changed_at, commit (of
+        the last change)}; `unchanged: true` with an empty diff when the file
+        still has your bytes. Read-only; nothing is recorded. E_DIFF_BASE_UNKNOWN
+        when no committed version has that sha256: okfy_show and redo your
+        change on the current text."""
+        return handlers.safe_call(handlers.h_diff, target, concept_id, from_sha256)
+
+    @mcp.tool()
+    def okfy_history(concept_id: str, limit: int = 20,
+                     proposal: str | None = None) -> dict:
+        """The concept's ledger rows, newest first: who proposed, wrote,
+        accepted or rejected what, and when — {id, count, events: [{event,
+        action, actor, origin, at, proposal, channel, ...}], problems}.
+        `limit` (default 20) caps `events`; `count` is the full number.
+        `proposal` narrows to one proposal id: pass the id an earlier
+        okfy_write or okfy_propose returned to see whether the owner has
+        accepted or rejected it. Read-only."""
+        return handlers.safe_call(handlers.h_history, target, concept_id,
+                                  limit=limit, proposal=proposal)
+
+    @mcp.tool()
+    def okfy_changes(since: str | None = None, until: str | None = None,
+                     actor: str | None = None, limit: int = 100) -> dict:
+        """What changed in the whole bundle: the ledger rows inside
+        [since, until), newest first — {since, until, count, events: [{event,
+        action, actor, target, origin, at, proposal, channel, ...}],
+        next_since, problems}. Bounds are a bare date (2026-01-31) or an
+        RFC3339 UTC timestamp (2026-01-31T14:30:00Z); omit both for
+        everything. `limit` (default 100) caps `events`, `count` is the full
+        number. Pass `next_since` back as `since` on your next call to resume
+        where you left off. Read-only. Use it when resuming a long session
+        instead of re-reading okfy_overview."""
+        return handlers.safe_call(handlers.h_changes, target, since=since,
+                                  until=until, actor=actor, limit=limit)
 
     @mcp.tool()
     def okfy_propose(target_id: str, action: str, note: str,
@@ -390,7 +431,7 @@ def build_server(path: Path, journal: Path | None = None,
         persisted=true in both cases — say which one when you report it.
         A refusal returns {error, message, way_out} and writes nothing.
         E_WRITE_BASE_MOVED means the concept changed after you read it (it
-        also carries current_sha256): okfy_show it again, redo the change on
+        also carries current_sha256, changed_by and changed_at): okfy_show it again, redo the change on
         the new text, then write against the new sha256. A direct write
         cannot change the concept's type or its verified / generated / stale
         / supersedes fields — leave them as okfy_show returned them."""

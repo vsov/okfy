@@ -842,4 +842,24 @@ grep -q 'E_REL_DISSENT_UNADJUDICATED' "$WORK/runs-release.json" \
   || { cat "$WORK/runs-release.json"; fail "NEG runs: release-check refused a merge group that two consolidation runs fed"; }
 echo "SMOKE NEG runs: PASS"
 
+step "okfy_diff, okfy_history, okfy_changes: what a refused or resumed agent reads"
+# The direct-write step above wrote glossary/gamma twice. An agent that still
+# holds the first of the two asks with nothing but the sha256 it was given.
+python - "$BUNDLE" "$WORK/write.json" <<'PY' || fail "the history tools did not say what changed and who changed it"
+import json, sys
+from okfy_mcp import handlers as h
+from okfy_mcp.resolve import Target
+t, first = Target(sys.argv[1]), json.load(open(sys.argv[2]))["sha256"]
+refused = h.h_write(t, "glossary/gamma", "codex/1.0", first, patch=[{"old": "a", "new": "b"}])
+assert refused["error"] == "E_WRITE_BASE_MOVED" and refused["changed_by"] == "claude-code/1.0", refused
+diff = h.h_diff(t, "glossary/gamma", first)
+assert diff["sha256"] == refused["current_sha256"] and "+The second derivative" in diff["diff"], diff
+assert h.h_diff(t, "glossary/gamma", "0" * 64)["error"] == "E_DIFF_BASE_UNKNOWN"
+rows = h.h_history(t, "glossary/gamma")
+assert rows["count"] >= 2 and rows["events"][0]["origin"] == "agent-direct", rows
+window = h.h_changes(t, limit=1)
+assert len(window["events"]) == 1 < window["count"], window
+assert all(r["at"] >= window["next_since"] for r in h.h_changes(t, since=window["next_since"])["events"])
+PY
+
 printf '\nSMOKE OK\n'

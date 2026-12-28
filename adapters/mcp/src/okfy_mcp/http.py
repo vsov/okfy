@@ -2,7 +2,7 @@
 
 stdio is one process per agent session on the same machine. This is the other
 shape: one long-running process on a host, reached over HTTP by every client,
-the same eight tools, the same bundle, every client seeing every other's
+the same eleven tools, the same bundle, every client seeing every other's
 writes on its next call. Who may call is decided in one of two ways:
 
 `--token-file`: one shared token (`BearerToken`). Read from a FILE, never a

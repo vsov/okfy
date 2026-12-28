@@ -156,8 +156,8 @@ okfy-mcp config ~/bundles/<b> --client claude-code          # prints a config sn
 ```
 
 Paste the printed block into your project's `.mcp.json`, restart the client, and
-eight tools appear: `okfy_query` / `okfy_show` / `okfy_links` / `okfy_overview` /
-`okfy_fresh` / `okfy_preedit` (read), `okfy_propose` (writes only to `proposals/`, review gate
+eleven tools appear: `okfy_query` / `okfy_show` / `okfy_links` / `okfy_overview` /
+`okfy_fresh` / `okfy_diff` / `okfy_history` / `okfy_changes` / `okfy_preedit` (read), `okfy_propose` (writes only to `proposals/`, review gate
 intact; `actor` is required, a refusal comes back as `{error, message, way_out}`
 rather than a traceback, and only a response carrying `persisted: true` wrote
 anything) and `okfy_write` (writes a concept against the `sha256` `okfy_show`
@@ -176,7 +176,7 @@ re-read — and reports `unchanged` / `changed` / `now-stale` / `unchanged-stale
 / `deleted` per id, read-only. OKFy prints the snippet but
 never edits your client config. Point `config` at a Workspace path to federate
 several bundles. `okfy-mcp serve <path> --http --token-file <file>` serves the
-same eight tools to many clients at once over streamable HTTP, behind one
+same eleven tools to many clients at once over streamable HTTP, behind one
 bearer token read from a file — no token, no server (`E_MCP_HTTP_TOKEN`); no
 header, `401` (`E_MCP_UNAUTHORIZED`); `--oidc-issuer <url> --oidc-audience <id>`
 (both repeatable) instead takes signed JWTs from OpenID issuers, with the token's
