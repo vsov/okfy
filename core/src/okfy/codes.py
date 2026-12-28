@@ -1365,6 +1365,26 @@ CODES: dict[str, dict] = {
         "summary": "`okfy migrate ids` would write a page that is a symbolic link, that resolves outside the bundle, or that has other hard links (st_nlink > 1), so the rewrite would land in a file the bundle does not own alone",
         "way_out": "replace the link with the real file inside the bundle (or remove it), or replace a multiply linked file with an independent copy, and run migrate again; the refusal comes before the first write, so nothing was changed",
     },
+    "E_SEED_UID_STATE": {
+        "kind": "error",
+        "summary": "`okfy migrate seed-uid` was given something that is not a fresh seed it can commit to: no standalone git repository at the bundle root, no commit, a work tree or index that is not clean, no meta/purpose.md, or no git author and committer",
+        "way_out": "run it on a new, unchanged copy of the seed with a git identity configured; the refusal comes before the first write, so nothing was changed",
+    },
+    "E_SEED_UID_PRESENT": {
+        "kind": "error",
+        "summary": "`okfy migrate seed-uid` found a `bundle_uid` key in meta/purpose.md; it never replaces one, whether valid, empty or invalid",
+        "way_out": "keep the bundle's uid; for an invalid one see E_BUNDLE_UID; nothing was changed",
+    },
+    "E_SEED_UID_NOT_FRESH": {
+        "kind": "error",
+        "summary": "`okfy migrate seed-uid` found a page that already carries an `okf_id`, so the bundle is not a fresh seed",
+        "way_out": "use `okfy migrate ids`, whose ids every clone of the bundle shares; nothing was changed",
+    },
+    "E_SEED_UID_UNCONFIRMED": {
+        "kind": "error",
+        "summary": "`okfy migrate seed-uid` wrote the `bundle_uid` line into meta/purpose.md and could not confirm its commit (exit 3, not a refusal: the copy may be changed)",
+        "way_out": "do not use that copy and do not run the command on it again; start from a new copy of the seed",
+    },
     "E_STALE_NAVIGATION": {
         "kind": "error",
         "summary": "(--strict-package) the navigation view (index.md and any index/ shards) no longer matches what `okfy package` recorded — typically the plan's categories or the purpose title changed while the concept files did not, or a generated file (index.md, an index/ shard) was edited, deleted or added after packaging",

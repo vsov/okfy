@@ -842,4 +842,27 @@ grep -q 'E_REL_DISSENT_UNADJUDICATED' "$WORK/runs-release.json" \
   || { cat "$WORK/runs-release.json"; fail "NEG runs: release-check refused a merge group that two consolidation runs fed"; }
 echo "SMOKE NEG runs: PASS"
 
+step "migrate seed-uid: two bundles made from one seed commit are two bundles"
+SEED="$WORK/seed-okf"
+okfy init "$SEED" --corpus "$CORPUS" --language en >/dev/null || fail "seed-uid setup: okfy init"
+sed '/^bundle_uid:/d' "$SEED/meta/purpose.md" > "$WORK/seed-purpose.md"
+mv "$WORK/seed-purpose.md" "$SEED/meta/purpose.md"
+git -C "$SEED" commit -qam "seed without a uid" --no-verify || fail "seed-uid setup: could not commit the seed"
+git clone -q "$SEED" "$WORK/seed-a" && git clone -q "$SEED" "$WORK/seed-b" || fail "seed-uid setup: git clone"
+okfy migrate seed-uid "$WORK/seed-a" > "$WORK/uid-a.json" || fail "okfy migrate seed-uid"
+okfy migrate seed-uid "$WORK/seed-b" > "$WORK/uid-b.json" || fail "okfy migrate seed-uid (second)"
+python - "$WORK/uid-a.json" "$WORK/uid-b.json" <<'PY' || fail "two bundles from one seed got one uid"
+import json, sys
+a, b = (json.load(open(p)) for p in sys.argv[1:])
+assert a["bundle_uid"] != b["bundle_uid"] and a["commit"] and b["commit"], (a, b)
+PY
+[ "$(git -C "$WORK/seed-a" show --name-only --format= HEAD)" = "meta/purpose.md" ] \
+  || fail "migrate seed-uid committed more than meta/purpose.md"
+set +e
+okfy migrate seed-uid "$WORK/seed-a" >/dev/null 2>"$WORK/uid-again.err"
+URC=$?
+set -e
+[ "$URC" -eq 2 ] && grep -q 'E_SEED_UID_PRESENT' "$WORK/uid-again.err" \
+  || { cat "$WORK/uid-again.err"; fail "migrate seed-uid did not refuse a bundle that has a uid"; }
+
 printf '\nSMOKE OK\n'

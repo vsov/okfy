@@ -20,7 +20,7 @@ import uuid
 
 from okfy import frontmatter
 from okfy.bundle import Bundle
-from okfy.gitenv import run_git
+from okfy.gitenv import git_marker, run_git
 
 # The frontmatter keys only the core writes: a proposal or a refine never sets them.
 IDENTITY_KEYS = ("bundle_uid", "okf_id")
@@ -199,3 +199,98 @@ def migrate_ids(bundle: Bundle) -> dict:
             _add_key(c.path, "okf_id", oid)
             out["okf_id"].append(c.id)
     return out
+
+
+class SeedUidUnconfirmed(RuntimeError):
+    """`seed_uid` wrote `bundle_uid` into meta/purpose.md and could not confirm
+    its commit. Not a refusal: the bundle may already be changed."""
+
+
+def _seed_uid_refuse(code: str, why: str) -> ValueError:
+    return ValueError(f"{code}: {why}; nothing was written")
+
+
+def seed_uid(bundle: Bundle) -> dict:
+    """`okfy migrate seed-uid`: give a bundle just made from a seed its own
+    `bundle_uid`, a random uuid4, in one commit that holds meta/purpose.md and
+    nothing else. For an installer that unpacks one pinned seed commit for
+    every install: `migrate ids` derives the uid from that shared commit, so
+    all those bundles would be one bundle to anything that compares them.
+
+    Only a fresh seed is taken, and every check comes before the first write:
+
+    - a standalone git repository at the bundle root with a commit and a clean
+      work tree and index (`E_SEED_UID_STATE`);
+    - meta/purpose.md present and readable, not a link, not hard-linked
+      (`E_MIGRATE_TARGET`);
+    - no `bundle_uid` key in it, whatever its value: an empty or invalid one is
+      never replaced here (`E_SEED_UID_PRESENT`);
+    - no page with an `okf_id`: a bundle that has lived is migrated by
+      `migrate ids`, whose ids its clones share (`E_SEED_UID_NOT_FRESH`);
+    - a git author and committer git can resolve (`E_SEED_UID_STATE`).
+
+    Then one line is added to purpose.md's frontmatter and committed. No page
+    gets an `okf_id` and log.md is not written: nothing but that one file
+    changes. If the commit, or the reading back of it, fails after the line
+    was written, `SeedUidUnconfirmed` says so: that copy may be changed and is
+    not to be used or run again; start from a new copy of the seed."""
+    root = bundle.root
+    if git_marker(root) != "present":
+        raise _seed_uid_refuse("E_SEED_UID_STATE", "the bundle root is not a standalone git repository")
+    head = run_git(root, "rev-parse", "--verify", "-q", "HEAD^{commit}",
+                   capture_output=True, encoding="utf-8")
+    if head.returncode != 0 or not head.stdout.strip():
+        raise _seed_uid_refuse("E_SEED_UID_STATE", "the repository has no commit")
+    before = head.stdout.strip()
+    status = run_git(root, "status", "--porcelain=v1", "--untracked-files=all",
+                     capture_output=True, encoding="utf-8")
+    if status.returncode != 0 or status.stdout.strip():
+        raise _seed_uid_refuse("E_SEED_UID_STATE", "the work tree or the index is not clean")
+    path = root / "meta" / "purpose.md"
+    purpose = bundle.get("meta/purpose")
+    if purpose is None:
+        raise _seed_uid_refuse("E_SEED_UID_STATE", "meta/purpose.md is missing")
+    _refuse_unsafe_target(bundle, path)
+    if "bundle_uid" in purpose.meta:
+        raise _seed_uid_refuse(
+            "E_SEED_UID_PRESENT", "meta/purpose.md already has a bundle_uid key; "
+            "this command never replaces one, valid or not")
+    if any("okf_id" in c.meta for c in bundle.concepts()):
+        raise _seed_uid_refuse(
+            "E_SEED_UID_NOT_FRESH", "a page already carries an okf_id, so this is not a fresh seed; "
+            "use `okfy migrate ids`")
+    for who in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        if run_git(root, "var", who, capture_output=True).returncode != 0:
+            raise _seed_uid_refuse("E_SEED_UID_STATE", "git cannot resolve an author and a committer")
+
+    uid = new_id()
+    rel = "meta/purpose.md"
+    try:
+        _add_key(path, "bundle_uid", uid)
+        run_git(root, "add", "--", rel, check=True, capture_output=True)
+        run_git(root, "commit", "-q", "--no-verify", "-m", "migrate seed-uid: bundle_uid",
+                "--", rel, check=True, capture_output=True)
+        commit = run_git(root, "rev-parse", "--verify", "HEAD^{commit}", check=True,
+                         capture_output=True, encoding="utf-8").stdout.strip()
+        parent = run_git(root, "rev-parse", "--verify", "HEAD^", check=True,
+                         capture_output=True, encoding="utf-8").stdout.strip()
+        names = run_git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit,
+                        check=True, capture_output=True, encoding="utf-8").stdout
+        stored = run_git(root, "show", f"{commit}:{rel}", check=True,
+                         capture_output=True, encoding="utf-8").stdout
+        clean = run_git(root, "status", "--porcelain=v1", "--untracked-files=all", check=True,
+                        capture_output=True, encoding="utf-8").stdout
+        confirmed = (commit != before and parent == before and names == rel + "\0"
+                     and frontmatter.parse(stored)[0].get("bundle_uid") == uid
+                     and path.read_text(encoding="utf-8") == stored and not clean.strip())
+    except Exception as exc:  # after the first write: never reported as a refusal
+        raise SeedUidUnconfirmed(
+            "E_SEED_UID_UNCONFIRMED: a bundle_uid line was written to meta/purpose.md and its commit "
+            f"could not be confirmed ({type(exc).__name__}); this copy may be changed: do not use it "
+            "and do not run the command on it again, start from a new copy of the seed") from exc
+    if not confirmed:
+        raise SeedUidUnconfirmed(
+            "E_SEED_UID_UNCONFIRMED: a bundle_uid line was written to meta/purpose.md and the commit "
+            "read back is not the one expected; this copy may be changed: do not use it and do not "
+            "run the command on it again, start from a new copy of the seed")
+    return {"bundle_uid": uid, "commit": commit}

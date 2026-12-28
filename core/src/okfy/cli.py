@@ -47,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
     m = msub.add_parser("ids", help="backfill bundle_uid and every missing "
                                     "okf_id; a rerun is a no-op")
     m.add_argument("bundle", type=Path)
+    m = msub.add_parser("seed-uid", help="give a bundle just made from a seed "
+                                         "its own random bundle_uid, in one "
+                                         "commit; refuses a bundle that has "
+                                         "one or has lived")
+    m.add_argument("bundle", type=Path)
 
     p = sub.add_parser("survey");   p.add_argument("corpus", type=Path)
 
