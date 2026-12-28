@@ -9,7 +9,7 @@ import json
 
 from okfy import __version__, query
 from okfy.bundle import Bundle
-from okfy.proposals import _commit
+from okfy.proposals import _commit, one_writer
 
 VERDICTS = {"pass", "fail", "partial"}
 ROLES = {"llm", "owner"}
@@ -433,6 +433,7 @@ def adversarial_outcome(spec: dict, out: dict) -> dict:
     return {"outcome": "met" if met else "unmet", "outcome_detail": detail}
 
 
+@one_writer
 def eval_run(bundle: Bundle, n: int = 10, suite: str = "acceptance") -> dict:
     """Deterministic half of an Eval Run: purpose.md test queries → expansion
     → top hits, appended to meta/eval.json. Verdicts land later via
@@ -500,6 +501,7 @@ def eval_run(bundle: Bundle, n: int = 10, suite: str = "acceptance") -> dict:
     return run
 
 
+@one_writer
 def eval_verdict(bundle: Bundle, run_id: str, q_index: int, role: str,
                  verdict: str, reason: str = "",
                  suite: str = "acceptance") -> dict:

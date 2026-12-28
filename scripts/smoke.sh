@@ -842,4 +842,24 @@ grep -q 'E_REL_DISSENT_UNADJUDICATED' "$WORK/runs-release.json" \
   || { cat "$WORK/runs-release.json"; fail "NEG runs: release-check refused a merge group that two consolidation runs fed"; }
 echo "SMOKE NEG runs: PASS"
 
+step "NEG torn row: an owner decision never ends a torn ledger row with its own"
+TB="$WORK/torn-okf"
+okfy init "$TB" --corpus "$CORPUS" --language en >/dev/null || fail "NEG torn row setup: okfy init"
+mkdir -p "$TB/glossary"
+printf -- '---\ntype: GlossaryTerm\ntitle: Gamma\ndescription: Rate.\n---\n\nFirst.\n' > "$TB/glossary/gamma.md"
+sed 's/First/Second/' "$TB/glossary/gamma.md" > "$WORK/torn-new.md"
+okfy refine "$TB" glossary/gamma --from "$WORK/torn-new.md" >/dev/null || fail "NEG torn row setup: okfy refine"
+printf '{"event": "propo' >> "$TB/meta/memory.jsonl"
+cp "$TB/meta/memory.jsonl" "$WORK/torn-before.jsonl"
+sed 's/First/Third/' "$TB/glossary/gamma.md" | sed 's/Second/Third/' > "$WORK/torn-new.md"
+set +e
+okfy refine "$TB" glossary/gamma --from "$WORK/torn-new.md" >/dev/null 2>"$WORK/torn.err"
+TRC=$?
+set -e
+[ "$TRC" -ne 0 ] && grep -q 'E_MEMORY_LINE' "$WORK/torn.err" \
+  || { cat "$WORK/torn.err"; fail "NEG torn row: okfy refine committed a torn ledger row"; }
+cmp -s "$TB/meta/memory.jsonl" "$WORK/torn-before.jsonl" && grep -q 'Second' "$TB/glossary/gamma.md" \
+  || fail "NEG torn row: the refused refine changed something"
+echo "SMOKE NEG torn row: PASS"
+
 printf '\nSMOKE OK\n'

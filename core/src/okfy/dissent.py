@@ -31,7 +31,7 @@ import json
 from pathlib import Path
 
 from okfy.bundle import Bundle
-from okfy.proposals import _commit
+from okfy.proposals import _commit, one_writer
 
 DISSENT = "meta/dissent.jsonl"
 
@@ -86,6 +86,7 @@ def _check(row: dict) -> None:
         raise ValueError("dissent row: drafts must be a non-empty list")
 
 
+@one_writer
 def add_row(bundle: Bundle, run_id: str, group: str, drafts, claim: str,
             anchor: str, verdict: str, overruled_because: str = "") -> dict:
     """Append one adjudication row.
@@ -128,6 +129,7 @@ def read_rows(bundle: Bundle, group: str | None = None) -> list:
     return rows
 
 
+@one_writer
 def waive(bundle: Bundle, group: str, reason: str) -> dict:
     """Owner-only: accept an open `split` for this group as adjudicated. The
     waiver pins the concept's current content AND the group's current draft

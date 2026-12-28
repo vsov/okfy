@@ -812,7 +812,7 @@ CODES: dict[str, dict] = {
     "E_MEMORY_LINE": {
         "kind": "error",
         "summary": "a meta/memory.jsonl line is not JSON, not an object, missing a required key, names an unknown event, or its `at` is not a usable RFC3339 UTC timestamp",
-        "way_out": "fix or remove the reported line; `okfy propose`'s rejected-content gate and a direct write (`okfy_write`) refuse to run while any line is unreadable — a direct write refuses before it changes anything",
+        "way_out": "fix or remove the reported line; `okfy propose`'s rejected-content gate and a direct write (`okfy_write`) refuse to run while any line is unreadable — a direct write refuses before it changes anything. `okfy review accept`/`reject`, `dismiss` and `refine` refuse the same way while an uncommitted line is unreadable",
     },
     "E_LEDGER_REWRITTEN": {
         "kind": "error",

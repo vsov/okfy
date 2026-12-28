@@ -9,7 +9,7 @@ from pathlib import Path
 
 from okfy.bundle import Bundle
 from okfy.gitenv import run_git
-from okfy.proposals import _commit, _refuse_if_ledger_rewritten
+from okfy.proposals import _commit, _refuse_if_ledger_rewritten, one_writer
 
 LEDGER = "meta/ledger.jsonl"
 
@@ -243,6 +243,7 @@ def _check(row: dict, require_nonempty_lists: bool = True) -> None:
             raise ValueError(f"ledger row: {k} must be a non-empty list")
 
 
+@one_writer
 def add_row(bundle: Bundle, run_id: str, segment: str, inputs, prompt_version: str,
             outputs, validation: str, merge_map: dict | None = None,
             job_digest: str | None = None, spans: dict | None = None,
@@ -349,10 +350,9 @@ def add_row(bundle: Bundle, run_id: str, segment: str, inputs, prompt_version: s
 
     # v0.26 audit A5: checked at entry, before the row is appended to disk
     # — see `proposals._accept`'s matching comment and
-    # `_refuse_if_ledger_rewritten`'s docstring (the same guard `accept`,
-    # `reject`, `dismiss` and `refine` call, applied here to
-    # meta/ledger.jsonl instead of meta/memory.jsonl). `_commit` below
-    # still re-checks as the backstop.
+    # `_refuse_if_ledger_rewritten`'s docstring (the same guard every
+    # mutator applies to meta/memory.jsonl, here for meta/ledger.jsonl).
+    # `_commit` below still re-checks as the backstop.
     _refuse_if_ledger_rewritten(bundle, LEDGER)
     path = ledger_path(bundle)
     path.parent.mkdir(parents=True, exist_ok=True)
