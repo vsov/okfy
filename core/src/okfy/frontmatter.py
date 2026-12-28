@@ -26,6 +26,10 @@ def _no_duplicates(loader, node, deep=False):
     seen = set()
     for key_node, _ in node.value:
         key = loader.construct_object(key_node, deep=deep)
+        try:
+            hash(key)
+        except TypeError as e:
+            raise FrontmatterError("invalid YAML: unhashable mapping key") from e
         if key in seen:
             raise FrontmatterError(
                 f"duplicate frontmatter key {key!r} — YAML keeps the last and "
@@ -41,6 +45,11 @@ _NoDuplicateLoader.add_constructor(
 
 
 def parse(text: str) -> tuple[dict, str]:
+    """Parse metadata; malformed YAML (typed scalars included) raises FrontmatterError.
+
+    Scalar constructors can raise ValueError rather than yaml.YAMLError. Normalize
+    those only at the YAML load boundary; implementation errors still propagate.
+    """
     if not text.startswith("---\n"):
         raise FrontmatterError("missing frontmatter opening '---'")
     end = text.find("\n---\n", 4)
@@ -54,7 +63,9 @@ def parse(text: str) -> tuple[dict, str]:
         body_start = end + len("\n---\n")
     try:
         meta = yaml.load(text[4:end], Loader=_NoDuplicateLoader)  # noqa: S506
-    except yaml.YAMLError as e:
+    except FrontmatterError:
+        raise  # Preserve duplicate/unhashable-key diagnostics and exception identity.
+    except (yaml.YAMLError, ValueError) as e:
         raise FrontmatterError(f"invalid YAML: {e}") from e
     if not isinstance(meta, dict):
         raise FrontmatterError("frontmatter is not a mapping")

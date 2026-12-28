@@ -842,4 +842,20 @@ grep -q 'E_REL_DISSENT_UNADJUDICATED' "$WORK/runs-release.json" \
   || { cat "$WORK/runs-release.json"; fail "NEG runs: release-check refused a merge group that two consolidation runs fed"; }
 echo "SMOKE NEG runs: PASS"
 
+step "NEG yaml: a page whose frontmatter YAML cannot construct is named, not fatal"
+YB="$WORK/yaml-okf"
+okfy init "$YB" --corpus "$CORPUS" --language en >/dev/null || fail "NEG yaml setup: okfy init"
+mkdir -p "$YB/glossary"
+printf -- '---\ntype: GlossaryTerm\ntitle: 2026-99-99\n---\n\nNo such day.\n' > "$YB/glossary/no-such-day.md"
+printf -- '---\ntype: GlossaryTerm\n? [a, b]\n: 1\n---\n\nA list as a key.\n' > "$YB/glossary/list-as-key.md"
+set +e
+okfy validate "$YB" > "$WORK/yaml.json" 2>"$WORK/yaml.err"
+set -e
+python - "$WORK/yaml.json" <<'PY' || { cat "$WORK/yaml.err"; fail "NEG yaml: okfy validate did not report both pages"; }
+import json, sys
+found = [f for f in json.load(open(sys.argv[1]))["findings"] if "invalid YAML" in f["message"]]
+assert len(found) == 2 and "no-such-day" in str(found) and "list-as-key" in str(found), found
+PY
+echo "SMOKE NEG yaml: PASS"
+
 printf '\nSMOKE OK\n'
