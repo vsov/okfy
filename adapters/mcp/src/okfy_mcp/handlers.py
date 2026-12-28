@@ -210,7 +210,8 @@ def _section(text: str, heading: str) -> str:
 
 
 def _bundle_empty_reason(t: Target, text: str, type_: str | None, tag: str | None,
-                         expand: bool, include_stale: bool) -> str:
+                         expand: bool, include_stale: bool,
+                         narrowed: bool = False) -> str:
     """Why a bundle-mode query came back with 0 hits, in one of three
     states — see okfy_query's docstring. `filtered-out` costs one extra
     cheap query() call (only made when a filter was actually in play);
@@ -219,7 +220,8 @@ def _bundle_empty_reason(t: Target, text: str, type_: str | None, tag: str | Non
     idx = load_index(t.bundle)
     if not q.filter_pool(idx, type_=None, tag=None, include_stale=True):
         return "bundle-empty"
-    filtered = type_ is not None or tag is not None or not include_stale
+    filtered = (type_ is not None or tag is not None or not include_stale
+                or narrowed)
     if filtered:
         unfiltered = q.query(t.bundle, text, type_=None, tag=None, n=1,
                              expand=expand, include_stale=True)
@@ -256,7 +258,10 @@ def h_query(t: Target, text: str, type_: str | None = None,
             include_stale: bool = True,
             max_tokens: int = render.DEFAULT_QUERY_MAX_TOKENS,
             session: Session | None = None, passages: bool = False,
-            passage_tokens: int = core_passages.DEFAULT_PASSAGE_TOKENS) -> dict:
+            passage_tokens: int = core_passages.DEFAULT_PASSAGE_TOKENS,
+            exclude_type: str | list[str] | None = None,
+            period_from: str | None = None, period_to: str | None = None,
+            sort: str = "relevance") -> dict:
     if passages:
         # Refusals first: a workspace, or a budget outside core's range, is
         # raised before any query runs (contract h, b).
@@ -272,7 +277,9 @@ def h_query(t: Target, text: str, type_: str | None = None,
         result = {"mode": "workspace", **out}
     else:
         out = q.query(t.bundle, text, type_=type_, tag=tag, n=n,
-                      expand=expand, include_stale=include_stale)
+                      expand=expand, include_stale=include_stale,
+                      exclude_type=exclude_type, period_from=period_from,
+                      period_to=period_to, sort=sort)
         hits = out["results"]
         if hits:
             shown, omitted = render.shape_hits(hits, max_tokens,
@@ -281,8 +288,9 @@ def h_query(t: Target, text: str, type_: str | None = None,
             out["omitted"] = omitted
         else:
             out["omitted"] = []
+            narrowed = bool(exclude_type) or bool(period_from) or bool(period_to)
             out["empty_reason"] = _bundle_empty_reason(
-                t, text, type_, tag, expand, include_stale)
+                t, text, type_, tag, expand, include_stale, narrowed)
             out["way_out"] = (
                 "nothing matched: file okfy_propose(action=\"gap\", "
                 "query=<the user's own words>) so the owner learns what "

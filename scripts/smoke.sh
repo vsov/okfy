@@ -842,4 +842,27 @@ grep -q 'E_REL_DISSENT_UNADJUDICATED' "$WORK/runs-release.json" \
   || { cat "$WORK/runs-release.json"; fail "NEG runs: release-check refused a merge group that two consolidation runs fed"; }
 echo "SMOKE NEG runs: PASS"
 
+step "okfy_query over dated concepts: a period window, a type left out, page facts on every hit"
+mkdir -p "$BUNDLE/meetings"
+printf -- '---\ntype: Meeting\ntitle: Theta call\nperiod_start: 2026-01-31T23:30:00-02:00\nverified_at: 2026-02-03\n---\n\nTheta.\n' \
+  > "$BUNDLE/meetings/late.md"
+printf -- '---\ntype: Meeting\ntitle: Theta plan\nperiod_start: 2026-01-15\nperiod_end: 2026-01-16\n---\n\nTheta.\n' \
+  > "$BUNDLE/meetings/early.md"
+python - "$BUNDLE" <<'PY' || fail "dated concepts were not filtered, sorted or described"
+import sys
+from pathlib import Path
+from okfy_mcp.handlers import h_query
+from okfy_mcp.resolve import Target
+t = Target(sys.argv[1])
+ids = lambda **kw: [h["id"] for h in h_query(t, "theta", **kw)["results"]]
+assert ids(sort="period_desc") == ["meetings/late", "meetings/early"]
+# 23:30 in UTC-2 is the next day in UTC; the window is read in UTC.
+assert ids(period_from="2026-02-01") == ["meetings/late"] and ids(period_to="2026-01-31") == ["meetings/early"]
+assert ids(exclude_type=["Meeting"]) == []
+hit = h_query(t, "theta", period_from="2026-02-01")["results"][0]
+assert hit["bytes"] == Path(sys.argv[1], "meetings/late.md").stat().st_size, hit
+assert hit["verified_at"] == "2026-02-03T00:00:00Z", hit
+PY
+rm -r "$BUNDLE/meetings"
+
 printf '\nSMOKE OK\n'
