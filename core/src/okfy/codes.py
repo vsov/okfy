@@ -853,6 +853,16 @@ CODES: dict[str, dict] = {
                   "a full RFC3339 UTC timestamp (e.g. 2026-01-31T14:30:00Z) "
                   "for --since/--until, with --until later than --since",
     },
+    "E_QUERY_PERIOD": {
+        "kind": "error",
+        "summary": "`okfy_query` was given a period_from/period_to that does "
+                   "not parse as a date or ISO 8601 timestamp, or a sort "
+                   "other than relevance, period or period_desc",
+        "way_out": "pass a bare date (e.g. 2026-12-16, which covers that "
+                  "whole day) or an ISO 8601 timestamp (e.g. "
+                  "2026-12-16T14:15:02Z), and sort relevance, period or "
+                  "period_desc",
+    },
     "E_DIFF_PARTIAL_LISTING": {
         "kind": "error",
         "summary": "manifest-mode `okfy diff`/`okfy snapshot` could not fully list the corpus (an unreadable path, or an empty new listing against a non-empty old one)",

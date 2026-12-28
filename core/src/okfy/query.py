@@ -4,7 +4,7 @@ query fills the rest. Stale concepts stay visible but marked — no demotion."""
 from okfy import lexicon
 from okfy.bm25 import BM25, query_terms, tokenize
 from okfy.bundle import Bundle, Concept
-from okfy.index import load_index
+from okfy.index import load_index, period_value
 from okfy.validate import external_links
 
 
@@ -14,16 +14,115 @@ def _hit(c: dict, score: float | None = None) -> dict:
     if c.get("stale"):
         h["stale"] = True
         h["stale_reason"] = c.get("stale_reason", "")
+    for f in ("period_start", "period_end"):   # dated concepts only
+        if c.get(f):
+            h[f] = c[f]
     return h
 
 
+SORTS = ("relevance", "period", "period_desc")
+E_PERIOD = "E_QUERY_PERIOD"
+
+
+def period_bound(value: str | None, *, end: bool) -> str | None:
+    """A period_from / period_to argument as RFC3339 UTC. A bare date
+    (`2026-12-16`) covers that whole day: 00:00:00Z as a lower bound,
+    23:59:59Z as an upper one. Refused, by name, when it is not a date."""
+    if value is None or str(value).strip() == "":
+        return None
+    v = str(value).strip()
+    out = period_value(v)
+    if out is None:
+        flag = "period_to" if end else "period_from"
+        raise ValueError(
+            f"{E_PERIOD}: {flag} {value!r} is not a recognized date — use a "
+            "bare date (e.g. 2026-12-16) or an ISO 8601 timestamp "
+            "(e.g. 2026-12-16T14:15:02Z)")
+    if end and len(v) == 10:
+        out = out[:10] + "T23:59:59Z"
+    return out
+
+
+def _types(v: str | list[str] | tuple[str, ...] | None) -> set[str]:
+    if v is None:
+        return set()
+    return {v} if isinstance(v, str) else {str(t) for t in v}
+
+
+def _overlaps(c: dict, lo: str | None, hi: str | None) -> bool:
+    """True when the concept's period meets [lo, hi]. A concept with no
+    period never matches a period filter; one with only a start or only an
+    end is read as that single instant."""
+    start = c.get("period_start") or c.get("period_end")
+    end = c.get("period_end") or c.get("period_start")
+    if start is None:
+        return False
+    return (lo is None or end >= lo) and (hi is None or start <= hi)
+
+
+# Frontmatter fields a hit repeats from its page when the page sets them: when
+# a fact was last checked and when it stops holding.
+PAGE_FACT_FIELDS = ("verified_at", "expires")
+
+
+def page_facts(bundle: Bundle, hit: dict) -> dict:
+    """Adds to a hit what a reader weighs before opening the page: `bytes`, the
+    size of the concept file, and `verified_at` / `expires` when its
+    frontmatter sets them (as RFC3339 UTC where they parse as a date or time,
+    else as written). Read from the page, not the index: adding them there
+    would move the retrieval fingerprint every recorded eval is pinned to.
+    A page that cannot be read adds nothing."""
+    try:
+        c = bundle.get(hit["id"])
+        size = c.path.stat().st_size if c is not None else None
+    except Exception:  # unreadable or unparsable page: the hit stays as it was
+        return hit
+    if c is None:
+        return hit
+    hit["bytes"] = size
+    for f in PAGE_FACT_FIELDS:
+        v = c.meta.get(f)
+        if v is None or v == "":
+            continue
+        hit[f] = period_value(v) or str(v)
+    return hit
+
+
 def filter_pool(idx: dict, type_: str | None = None, tag: str | None = None,
-                include_meta: bool = False, include_stale: bool = True) -> list[dict]:
+                include_meta: bool = False, include_stale: bool = True, *,
+                exclude_type: str | list[str] | tuple[str, ...] | None = None,
+                period_from: str | None = None,
+                period_to: str | None = None) -> list[dict]:
+    """The concepts a query may rank. exclude_type drops one type or several
+    (e.g. "Meeting", so dated entries do not crowd out topic pages).
+    period_from / period_to keep only concepts whose period_start..period_end
+    overlaps the window; either bound may be left open."""
+    skip = _types(exclude_type)
+    lo = period_bound(period_from, end=False)
+    hi = period_bound(period_to, end=True)
+    dated = lo is not None or hi is not None
     return [c for c in idx["concepts"]
             if (include_meta or not c["id"].startswith("meta/"))
             and (type_ is None or c["type"] == type_)
+            and c["type"] not in skip
             and (tag is None or tag in c["tags"])
-            and (include_stale or not c.get("stale"))]
+            and (include_stale or not c.get("stale"))
+            and (not dated or _overlaps(c, lo, hi))]
+
+
+def sort_hits(hits: list[dict], sort: str) -> list[dict]:
+    """Reorder ranked hits. `relevance` keeps the ranking; `period` orders by
+    period_start (oldest first), `period_desc` newest first. Hits with no
+    period go last in both, in their ranked order."""
+    if sort not in SORTS:
+        raise ValueError(f"{E_PERIOD}: sort {sort!r} is not one of {', '.join(SORTS)}")
+    if sort == "relevance":
+        return hits
+    dated = [h for h in hits if h.get("period_start") or h.get("period_end")]
+    undated = [h for h in hits if not (h.get("period_start") or h.get("period_end"))]
+    dated.sort(key=lambda h: (h.get("period_start") or h.get("period_end"), h["id"]),
+               reverse=(sort == "period_desc"))
+    return dated + undated
 
 
 def domain_tokens(pool: list[dict], text: str) -> frozenset[str]:
@@ -67,10 +166,20 @@ def search_pool(pool: list[dict], pins: list[str], text: str, n: int,
 
 def query(bundle: Bundle, text: str, type_: str | None = None, tag: str | None = None,
           n: int = 10, include_meta: bool = False, expand: bool = True,
-          include_stale: bool = True) -> dict:
-    pool = filter_pool(load_index(bundle), type_, tag, include_meta, include_stale)
+          include_stale: bool = True, *,
+          exclude_type: str | list[str] | tuple[str, ...] | None = None,
+          period_from: str | None = None, period_to: str | None = None,
+          sort: str = "relevance") -> dict:
+    if sort not in SORTS:           # refuse before any work is done
+        raise ValueError(f"{E_PERIOD}: sort {sort!r} is not one of {', '.join(SORTS)}")
+    pool = filter_pool(load_index(bundle), type_, tag, include_meta, include_stale,
+                       exclude_type=exclude_type, period_from=period_from,
+                       period_to=period_to)
     eff = lexicon.expand(lexicon.load_rows(bundle) if expand else [], text)
-    return {"results": search_pool(pool, eff["pins"], eff["expanded_query"], n, raw=text),
+    hits = search_pool(pool, eff["pins"], eff["expanded_query"], n, raw=text)
+    for h in hits:
+        page_facts(bundle, h)
+    return {"results": sort_hits(hits, sort),
             "expanded_query": eff["expanded_query"], "notes": eff["notes"]}
 
 

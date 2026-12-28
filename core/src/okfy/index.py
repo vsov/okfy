@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import json
 
@@ -6,7 +7,32 @@ from okfy.bundle import CACHE_DIR, Bundle, Concept
 from okfy.validate import LINK_RE, resolve_link
 
 FIELD_WEIGHTS = {"title": 3, "aliases": 3, "tags": 2, "description": 2, "body": 1}
-INDEX_SCHEMA = "okfy-index@1"
+# @2: entries may carry period_start / period_end (dated concepts). A cache
+# written by @1 code would lack them while still looking fresh, so the bump
+# makes such a cache "foreign-schema" and readers rebuild in memory.
+INDEX_SCHEMA = "okfy-index@2"
+PERIOD_FIELDS = ("period_start", "period_end")
+
+
+def period_value(v) -> str | None:
+    """A frontmatter period bound as RFC3339 UTC (`2026-12-16T14:15:02Z`),
+    the same shape okfy_changes compares on, so string order is time order.
+    YAML may hand back a datetime, a date or a string; a naive time is read
+    as UTC. Anything that is not a date or time yields None (left out)."""
+    if isinstance(v, datetime.datetime):
+        dt = v
+    elif isinstance(v, datetime.date):
+        dt = datetime.datetime(v.year, v.month, v.day)
+    elif isinstance(v, str) and v.strip():
+        try:
+            dt = datetime.datetime.fromisoformat(v.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def concept_tokens(c: Concept) -> list[str]:
@@ -85,6 +111,10 @@ def build_index(bundle: Bundle) -> dict:
         if c.meta.get("stale"):        # absent when not stale; readers .get()
             e["stale"] = True          # so pre-v0.5 indexes still load
             e["stale_reason"] = str(c.meta.get("stale_reason") or "")
+        for f in PERIOD_FIELDS:        # absent unless the concept names a
+            v = period_value(c.meta.get(f))  # period, so other entries and
+            if v is not None:               # their digests stay unchanged
+                e[f] = v
         concepts.append(e)
     return {"schema": INDEX_SCHEMA,
             "source_fingerprint": source_fingerprint(bundle),
