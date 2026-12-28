@@ -44,6 +44,12 @@ derives a different id, so migrate from a full clone (`git fetch --unshallow`).
 A clone whose `core.worktree` points elsewhere reads a different bundle path, and
 so a different `bundle_uid`; migrate from an ordinary clone.
 
+A bundle made by unpacking a shared seed commit is the opposite case: every
+such bundle would derive the same `bundle_uid`. `okfy migrate seed-uid` gives a
+fresh seed a random uuid4 instead, once, in a commit of `meta/purpose.md`
+alone, and refuses a bundle that already has the key or a page with an
+`okf_id`.
+
 The reserved pages carry no `okf_id`: `index.md`, `log.md`, the navigation
 files below, and everything under `meta/`. Their names are fixed, so a
 reference to one of them is `bundle_uid` plus the bundle-relative path (for

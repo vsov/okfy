@@ -1,6 +1,9 @@
+import json
+import sys
+
 from okfy.budget import usage_report
 from okfy.bundle import Bundle
-from okfy.ids import migrate_ids
+from okfy.ids import SeedUidUnconfirmed, migrate_ids, seed_uid
 from okfy.index import build_index, save_index
 from okfy.init import init_bundle
 from okfy.package import append_log, package
@@ -23,6 +26,16 @@ def cmd_migrate(a) -> int:
     like `okfy stale` does — adding an id is not a content edit to review."""
     from okfy.proposals import _commit
     b = Bundle(a.bundle)
+    if a.mcmd == "seed-uid":
+        # One line, for an installer that reads it. Exit 2: refused, nothing
+        # written (main's ValueError). Exit 3: written, commit not confirmed.
+        try:
+            out = seed_uid(b)
+        except SeedUidUnconfirmed as e:
+            print(str(e), file=sys.stderr)
+            return 3
+        print(json.dumps(out, separators=(",", ":")))
+        return 0
     out = migrate_ids(b)
     paths = ([f"{c}.md" for c in out["okf_id"]]
              + (["meta/purpose.md"] if out["bundle_uid"] else []))

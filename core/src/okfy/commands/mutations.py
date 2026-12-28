@@ -23,6 +23,7 @@ table" section for the one-paragraph summary."""
 MUTATES: dict[str, bool] = {
     "init": True,
     "migrate ids": True,      # backfills bundle_uid/okf_id; a rerun writes nothing, but the leaf's intent is a write
+    "migrate seed-uid": True, # one random bundle_uid for a fresh seed, one commit of meta/purpose.md; a rerun is refused
     "survey": False,
     "segment": True,
     "segment-status": True,
