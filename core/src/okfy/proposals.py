@@ -6,6 +6,7 @@ hook defers to."""
 import contextlib
 import datetime
 import fcntl
+import functools
 import hashlib
 import json
 import os
@@ -256,6 +257,28 @@ def _refuse_if_ledger_rewritten(bundle: Bundle, *relpaths: str) -> None:
                 "anything is written or committed"))
 
 
+def one_writer(verb):
+    """For a verb that ends in `_commit` and is not a review or direct write:
+    hold `review_lock` from before its first read to its commit, and make the
+    memory ledger's entry check (point 1 of `_refuse_if_ledger_rewritten`).
+
+    Such a commit ships the WHOLE index, so without the lock it can take along
+    what a review or a direct write has staged and not yet committed, or be
+    computed from a file that write is about to replace. Do not call a wrapped
+    verb with the lock held; it is not reentrant.
+
+    Without a repository of its own a bundle is never committed, and a
+    Workspace holds no memory ledger; both are left alone."""
+    @functools.wraps(verb)
+    def locked(bundle, *args, **kw):
+        if not isinstance(bundle, Bundle) or not (bundle.root / ".git").exists():
+            return verb(bundle, *args, **kw)
+        with review_lock(bundle):
+            _refuse_if_ledger_rewritten(bundle, memory.MEMORY_FILE)
+            return verb(bundle, *args, **kw)
+    return locked
+
+
 def _refuse_unreadable_ledger(bundle: Bundle, what: str) -> None:
     """`E_MEMORY_LINE` when `meta/memory.jsonl` has a line the reader cannot
     parse. `what` names the caller; the code, the first bad line and the
@@ -266,6 +289,44 @@ def _refuse_unreadable_ledger(bundle: Bundle, what: str) -> None:
             f"{problems[0]}; {what} cannot record into {memory.MEMORY_FILE} "
             "while it has unreadable lines — `okfy validate` lists each one; "
             "the owner repairs the ledger, then try again")
+
+
+def _refuse_damaged_tail(bundle: Bundle, what: str) -> None:
+    """`E_MEMORY_LINE` when what `meta/memory.jsonl` holds beyond HEAD's version is not whole,
+    readable rows: an owner decision would end a torn row with its own and commit both. Call it
+    under the lock, before the first write.
+
+    A readable last row that lacks only its LF passes (`memory.record` supplies it), and so does a
+    bad row HEAD already has: refusing would not take it back. Without a repository of its own
+    nothing tells old rows from new ones, so only a last row without its LF is judged."""
+    path = bundle.root / memory.MEMORY_FILE
+    if not path.is_file():
+        return
+    lines = path.read_bytes().split(b"\n")
+    known = len(lines) - 1
+    if (bundle.root / ".git").exists():
+        shown = run_git(bundle.root, "show", f"HEAD:{memory.MEMORY_FILE}", capture_output=True)
+        committed = shown.stdout.split(b"\n") if shown.returncode == 0 else [b""]
+        known = len(committed) - 1
+        # HEAD's last row may lack its LF; it is HEAD's as long as nothing was glued to it.
+        last = committed[-1].removesuffix(b"\r")
+        if last and lines[known:] and lines[known].removesuffix(b"\r") == last:
+            known += 1
+    try:
+        tail = [line.decode("utf-8") for line in lines[known:]]
+        # The empty lines keep the reported line number that of the file.
+        problems = memory._parse_lines("\n" * known + "\n".join(tail))[1]
+        if not problems and tail and tail[-1] and not tail[-1].strip():
+            problems = [f"{memory.E_MEMORY_LINE}: {memory.MEMORY_FILE} line {len(lines)}: "
+                        "only whitespace, no line end"]
+    except (ValueError, RecursionError) as exc:
+        problems = [f"{memory.E_MEMORY_LINE}: {memory.MEMORY_FILE}: an uncommitted row cannot be "
+                    f"read ({type(exc).__name__})"]
+    if problems:
+        raise ValueError(
+            f"{problems[0]}; {what} would commit that damaged row — refused before anything is "
+            "written or committed. The owner saves a copy and repairs the uncommitted row by hand, "
+            "leaving the committed rows as they are, then tries again")
 
 
 def _flag_reject_hashes(flag_type: str | None, target: str | None,
@@ -512,9 +573,10 @@ def _commit(bundle: Bundle, paths: list[str], message: str,
     `accept`, `reject`, `dismiss`, `refine` and `ledger.add_row` call this
     function and only this function to reach git. Before any of its OWN git
     calls, it re-checks (`_refuse_if_ledger_rewritten` — a deliberate
-    BACKSTOP, not a redundant re-check; see its docstring) every append-only
-    ledger file this call is about to touch, and refuses outright if any is
-    `rewritten`. Refusing here, before any `git add`, means no partial
+    BACKSTOP, not a redundant re-check; see its docstring) the memory ledger,
+    whatever `paths` names, and the extraction ledger when this call is about
+    to touch it, and refuses outright if either is `rewritten`. Refusing
+    here, before any `git add`, means no partial
     commit ever happens: `git commit` with no pathspec commits the WHOLE
     index, so this must run before staging, not merely before committing —
     a rewrite staged by something else ahead of this call would otherwise
@@ -530,8 +592,7 @@ def _commit(bundle: Bundle, paths: list[str], message: str,
     if not (bundle.root / ".git").exists():
         return
     from okfy.ledger import LEDGER
-    _refuse_if_ledger_rewritten(
-        bundle, *(relpath for relpath in (memory.MEMORY_FILE, LEDGER) if relpath in paths))
+    _refuse_if_ledger_rewritten(bundle, memory.MEMORY_FILE, *([LEDGER] if LEDGER in paths else []))
     for p in paths:
         run_git(bundle.root, "add", "-A", "--", p,
                check=False, capture_output=True)
@@ -1829,6 +1890,7 @@ def _accept(bundle: Bundle, proposal_id: str, archetype=None, *,
     # re-checks the same predicate again as a backstop; see
     # `_refuse_if_ledger_rewritten`'s docstring for why that is deliberate.
     _refuse_if_ledger_rewritten(bundle, memory.MEMORY_FILE)
+    _refuse_damaged_tail(bundle, "a review accept")
 
     # A flag/gap filed on `--query` alone has no real target concept — the
     # proposal-id-derived fallback (kebab of its own title) would otherwise
@@ -2110,6 +2172,7 @@ def _reject(bundle: Bundle, proposal_id: str, reason: str = "", *,
     # `_refuse_if_ledger_rewritten`'s docstring. `_commit` below still
     # re-checks as the backstop.
     _refuse_if_ledger_rewritten(bundle, memory.MEMORY_FILE)
+    _refuse_damaged_tail(bundle, "a review reject")
     c.path.unlink()
     reject_action = env.get("action", "create")
     # A gap's tombstone is keyed on the NORMALIZED QUERY (see propose()'s
@@ -2133,6 +2196,7 @@ def _reject(bundle: Bundle, proposal_id: str, reason: str = "", *,
             f"review: reject {proposal_id}", actor=owner)
 
 
+@one_writer
 def dismiss(bundle: Bundle, concept_id: str, reason: str) -> None:
     """Owner disposition (v0.26 audit A3): "I reviewed the rejected proposal
     against this concept, and I have decided the SOURCE CHANGE itself needs
@@ -2152,6 +2216,7 @@ def dismiss(bundle: Bundle, concept_id: str, reason: str) -> None:
     `content_sha256`/`action` are carried over from the standing reject row
     rather than invented fresh, so the dismiss visibly answers the SAME
     rejected text the reject itself named."""
+    _refuse_damaged_tail(bundle, "a dismiss")
     c = bundle.get(concept_id)
     if c is None:
         raise KeyError(f"concept not found: {concept_id}")
@@ -2165,11 +2230,6 @@ def dismiss(bundle: Bundle, concept_id: str, reason: str) -> None:
             f"meta/memory.jsonl row is {seen}, not a standing reject — "
             "dismiss only clears an UNRESOLVED rejection "
             "(okfy.update.unresolved_rejections)")
-    # v0.26 audit A5: checked at entry, before `memory.record` appends the
-    # `dismiss` row — see `_accept`'s matching comment and
-    # `_refuse_if_ledger_rewritten`'s docstring. `_commit` below still
-    # re-checks as the backstop.
-    _refuse_if_ledger_rewritten(bundle, memory.MEMORY_FILE)
     owner = owner_actor(bundle)
     memory.record(bundle, "dismiss", actor=owner, proposal=None,
                   target=concept_id, action=latest["action"],
@@ -2178,6 +2238,7 @@ def dismiss(bundle: Bundle, concept_id: str, reason: str) -> None:
     _commit(bundle, ["log.md", memory.MEMORY_FILE], f"dismiss: {concept_id}", actor=owner)
 
 
+@one_writer
 def refine(bundle: Bundle, concept_id: str, text: str, message: str = "") -> None:
     """Owner-directed direct edit (ADR-0007 channel 1). Validates and commits
     past the policy hook — this verb IS the sanctioned direct door.
@@ -2186,6 +2247,7 @@ def refine(bundle: Bundle, concept_id: str, text: str, message: str = "") -> Non
     `origin: owner-refine` distinguishes it from a proposal's `accept`
     without inventing a new event kind — a refine has no proposal behind it,
     but it is exactly as much a content write as one that does."""
+    _refuse_damaged_tail(bundle, "a refine")
     existing = bundle.get(concept_id)
     if existing is None:
         raise KeyError(f"concept not found: {concept_id}")
@@ -2198,11 +2260,6 @@ def refine(bundle: Bundle, concept_id: str, text: str, message: str = "") -> Non
                 f"refined text changes {key} ({existing.meta.get(key)!r} -> "
                 f"{meta.get(key)!r}) — an id is never recomputed; keep the "
                 f"{key} line as it is")
-    # v0.26 audit A5: checked at entry, before the concept file is written
-    # or `memory.record` appends the `accept`/owner-refine row — see
-    # `_accept`'s matching comment and `_refuse_if_ledger_rewritten`'s
-    # docstring. `_commit` below still re-checks as the backstop.
-    _refuse_if_ledger_rewritten(bundle, memory.MEMORY_FILE)
     existing.path.write_text(text, encoding="utf-8")
     memory.record(bundle, "accept", actor=owner_actor(bundle), proposal=None,
                   target=concept_id, action="update", content_sha256=content_sha256(body),
@@ -2542,6 +2599,7 @@ def _rewrite_meta(bundle: Bundle, concept: Concept, meta: dict, message: str) ->
     _commit(bundle, [f"{concept.id}.md", "log.md"], message)
 
 
+@one_writer
 def set_stale(bundle: Bundle, concept_id: str, reason: str) -> None:
     """Reviewed staleness (ADR-0013): 'do not trust this as current'. Set only
     by an owner decision — automation merely reports Concepts as *affected*."""
@@ -2557,6 +2615,7 @@ def set_stale(bundle: Bundle, concept_id: str, reason: str) -> None:
     _rewrite_meta(bundle, c, meta, f"stale: {concept_id} — {reason}")
 
 
+@one_writer
 def clear_stale(bundle: Bundle, concept_id: str) -> None:
     c = bundle.get(concept_id)
     if c is None:
